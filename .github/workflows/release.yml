@@ -1,0 +1,111 @@
+name: Build & Release Blip
+
+on:
+  push:
+    tags:
+      - "v*" # Triggers automatically whenever you push a tag like v0.1.0
+
+permissions:
+  contents: write # Allows uploading .exe and .mar files to GitHub Releases
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Blip repo
+        uses: actions/checkout@v4
+
+      - name: Clone Firefox engine (shallow)
+        run: git clone --depth 1 https://github.com/mozilla-firefox/firefox.git engine
+
+      - name: Apply Blip patches & policies
+        shell: bash
+        run: |
+          cd engine
+          if [ -d "../patches" ]; then
+            for p in ../patches/*.patch; do
+              [ -e "$p" ] && git apply "$p"
+            done
+          fi
+          mkdir -p browser/app/distribution
+          cp ../src/distribution/policies.json browser/app/distribution/policies.json
+
+      - name: Configure mozconfig
+        shell: bash
+        run: |
+          cd engine
+          cat << 'EOF' > mozconfig
+          ac_add_options --enable-artifact-builds
+          ac_add_options --disable-verify-mar
+          EOF
+
+      - name: Build, Package & Create Installer
+        shell: bash
+        run: |
+          cd engine
+          ./mach --no-interactive bootstrap --application-choice="Firefox for Desktop Artifact Mode"
+          ./mach build
+          ./mach package
+          ./mach build installer
+
+      - name: Generate Complete MAR File
+        shell: bash
+        run: |
+          pip install mar
+          mkdir -p release-assets
+          cp engine/obj-*/dist/install/sea/*.installer.exe release-assets/Blip-Setup.exe
+          
+          # Pack the compiled dist/firefox folder into a complete .mar update file
+          cd engine/obj-*/dist/firefox
+          mar -J -c ../../../../release-assets/blip-complete.mar *
+
+      - name: Calculate MAR Hash & Size
+        id: mar_info
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          MAR_FILE="release-assets/blip-complete.mar"
+          SHA512=$(sha512sum "$MAR_FILE" | awk '{print $1}')
+          SIZE=$(stat -c%s "$MAR_FILE")
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "sha512=$SHA512" >> $GITHUB_OUTPUT
+          echo "size=$SIZE" >> $GITHUB_OUTPUT
+
+      - name: Upload Installer & MAR to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/Blip-Setup.exe
+            release-assets/blip-complete.mar
+
+      - name: Checkout updates-server repo
+        uses: actions/checkout@v4
+        with:
+          repository: blip-browser/updates-server
+          token: ${{ secrets.UPDATES_TOKEN }}
+          path: updates-server
+
+      - name: Update update.xml & Push
+        shell: bash
+        run: |
+          VERSION="${{ steps.mar_info.outputs.version }}"
+          SHA512="${{ steps.mar_info.outputs.sha512 }}"
+          SIZE="${{ steps.mar_info.outputs.size }}"
+          MAR_URL="https://github.com/blip-browser/desktop/releases/download/v${VERSION}/blip-complete.mar"
+          BUILD_ID=$(date -u +"%Y%m%d%H%M%S")
+
+          cat << EOF > updates-server/update.xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <updates>
+            <update type="minor" displayVersion="${VERSION}" appVersion="${VERSION}" platformVersion="${VERSION}" buildID="${BUILD_ID}">
+              <patch type="complete" URL="${MAR_URL}" hashFunction="sha512" hashValue="${SHA512}" size="${SIZE}"/>
+            </update>
+          </updates>
+          EOF
+
+          cd updates-server
+          git config user.name "Blip Release Bot"
+          git config user.email "bot@blip-browser.local"
+          git add update.xml
+          git commit -m "Release Blip v${VERSION}"
+          git push
