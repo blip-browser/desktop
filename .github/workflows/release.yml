@@ -3,10 +3,10 @@ name: Build & Release Blip
 on:
   push:
     tags:
-      - "v*" # Triggers automatically whenever you push a tag like v0.1.0
+      - "v*"
 
 permissions:
-  contents: write # Allows uploading .exe and .mar files to GitHub Releases
+  contents: write
 
 jobs:
   build-windows:
@@ -14,6 +14,9 @@ jobs:
     steps:
       - name: Checkout Blip repo
         uses: actions/checkout@v4
+
+      - name: Install MozillaBuild
+        run: choco install mozilla-build -y --no-progress
 
       - name: Clone Firefox engine (shallow)
         run: git clone --depth 1 https://github.com/mozilla-firefox/firefox.git engine
@@ -30,23 +33,20 @@ jobs:
           mkdir -p browser/app/distribution
           cp ../src/distribution/policies.json browser/app/distribution/policies.json
 
-      - name: Configure mozconfig
+      - name: Configure mozconfig (Full Build with Custom Updater)
         shell: bash
         run: |
           cd engine
           cat << 'EOF' > mozconfig
-          ac_add_options --enable-artifact-builds
+          ac_add_options --enable-application=browser
           ac_add_options --disable-verify-mar
+          ac_add_options --enable-update-channel=release
           EOF
 
-      - name: Build, Package & Create Installer
-        shell: bash
+      - name: Build, Package & Create Installer (via MozillaBuild)
+        shell: cmd
         run: |
-          cd engine
-          ./mach --no-interactive bootstrap --application-choice="Firefox for Desktop Artifact Mode"
-          ./mach build
-          ./mach package
-          ./mach build installer
+          C:\mozilla-build\msys2\usr\bin\bash.exe -lc "cd /d/a/desktop/desktop/engine && ./mach --no-interactive bootstrap --application-choice='Firefox for Desktop' && ./mach build && ./mach package && ./mach build installer"
 
       - name: Generate Complete MAR File
         shell: bash
@@ -54,8 +54,6 @@ jobs:
           pip install mar
           mkdir -p release-assets
           cp engine/obj-*/dist/install/sea/*.installer.exe release-assets/Blip-Setup.exe
-          
-          # Pack the compiled dist/firefox folder into a complete .mar update file
           cd engine/obj-*/dist/firefox
           mar -J -c ../../../../release-assets/blip-complete.mar *
 
