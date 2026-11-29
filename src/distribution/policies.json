@@ -1,0 +1,7 @@
+{
+  "policies": {
+    "AppUpdateURL": "https://blip-browser.github.io/updates-server/update.xml",
+    "AppAutoUpdate": true,
+    "BackgroundAppUpdate": true
+  }
+}
