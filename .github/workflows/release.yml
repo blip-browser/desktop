@@ -16,7 +16,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install MozillaBuild
-        run: choco install mozilla-build -y --no-progress
+        shell: pwsh 
+        run: |
+          Invoke-WebRequest -Uri "https://ftp.mozilla.org/pub/mozilla/libraries/win32/MozillaBuildSetup-Latest.exe" -OutFile "MozillaBuildSetup.exe"
+          Start-Process -FilePath ".\MozillaBuildSetup.exe" -ArgumentList "/S" -Wait
 
       - name: Clone Firefox engine (shallow)
         run: git clone --depth 1 https://github.com/mozilla-firefox/firefox.git engine
